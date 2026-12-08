@@ -236,7 +236,7 @@ const rules  = [
 
 // 代理组通用配置
 const groupBaseOption = {
-  "interval": 300,
+  "interval": 0,
   "timeout": 3000,
   "url": "https://www.google.com/generate_204",
   "lazy": true,
@@ -244,6 +244,12 @@ const groupBaseOption = {
   "hidden": false
 };
 
+
+const fallbackCandidates = [
+  "新加坡02TX-LB1",
+  "新加坡[0.5]",
+  "新加坡03-IEPL-TX(备用线路)"
+];
 
 // 程序入口
 function main(config) {
@@ -255,10 +261,34 @@ function main(config) {
   }
 
   // 覆盖原配置中DNS配置
-  config["dns"] = dnsConfig;
+  // Preserve subscription DNS policies for proxy entry domains.
+  // These resolvers must work before a proxy connection is available.
+  const subscriptionNodeDnsPolicy = config.dns?.["proxy-server-nameserver-policy"] ?? {};
+  const nodeDnsPolicy = Object.fromEntries(
+    Object.entries(subscriptionNodeDnsPolicy).map(([domain, resolvers]) => [
+      domain,
+      (Array.isArray(resolvers) ? resolvers : [resolvers]).map((resolver) =>
+        typeof resolver === "string" && /^https?:\/\//.test(resolver) && !resolver.includes("#")
+          ? resolver + "#DIRECT"
+          : resolver
+      )
+    ])
+  );
+  config["dns"] = {
+    ...dnsConfig,
+    "proxy-server-nameserver-policy": {
+      ...nodeDnsPolicy,
+      ...(dnsConfig["proxy-server-nameserver-policy"] ?? {})
+    }
+  };
 
   // 同一节点有多个入口 IP 时，并发尝试并采用先连通的连接。
   config["tcp-concurrent"] = true;
+
+  // Only named subscription nodes participate in automatic health checks.
+  const availableNodes = new Set((config.proxies ?? []).map((proxy) => proxy.name));
+  const fallbackProxies = fallbackCandidates.filter((name) => availableNodes.has(name));
+  const fallbackEnabled = fallbackProxies.length > 1;
 
   // 覆盖原配置中的代理组
   config["proxy-groups"] = [
@@ -266,13 +296,14 @@ function main(config) {
       ...groupBaseOption,
       "name": "节点选择",
       "type": "select",
+      "default-selected": fallbackEnabled ? "故障转移" : "🇸🇬 新加坡节点",
       "proxies": ["🇸🇬 新加坡节点", "🇯🇵 日本节点", "🇺🇸 美国节点","延迟选优", "故障转移", "负载均衡(散列)", "负载均衡(轮询)"],
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/adjust.svg"
     },
     {
       ...groupBaseOption,
       "name": "🇹🇼 台湾节点",
-      "type": "url-test",
+      "type": "select",
       "include-all": true,
       "filter": "(?i)台|台湾|TW|Taiwan",
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/tw.svg"
@@ -280,7 +311,7 @@ function main(config) {
     {
       ...groupBaseOption,
       "name": "🇭🇰 香港节点",
-      "type": "url-test",
+      "type": "select",
       "include-all": true,
       "filter": "(?i)港|香港|HK|Hong Kong",
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/hk.svg"
@@ -296,7 +327,7 @@ function main(config) {
     {
       ...groupBaseOption,
       "name": "🇯🇵 日本节点",
-      "type": "url-test",
+      "type": "select",
       "include-all": true,
       "filter": "(?i)日|日本|JP|Japan",
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/jp.svg"
@@ -304,7 +335,7 @@ function main(config) {
     {
       ...groupBaseOption,
       "name": "🇺🇸 美国节点",
-      "type": "url-test",
+      "type": "select",
       "include-all": true,
       "filter": "(?i)美|美国|US|United States",
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/us.svg"
@@ -312,7 +343,7 @@ function main(config) {
     {
       ...groupBaseOption,
       "name": "🌐 其他地区",
-      "type": "url-test",
+      "type": "select",
       "include-all": true,
       "filter": "(?i)^(?!.*(台|台湾|TW|Taiwan|港|香港|HK|Hong Kong|新|新加坡|SG|Singapore|日|日本|JP|Japan|美|美国|US|United States|群组|自动跳转官网)).*$",
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/globe.svg"
@@ -320,8 +351,7 @@ function main(config) {
     {
       ...groupBaseOption,
       "name": "延迟选优",
-      "type": "url-test",
-      "tolerance": 100,
+      "type": "select",
       "include-all": true,
       "filter": "(?i)^(?!.*(群组|自动跳转官网)).*$",
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/speed.svg"
@@ -329,24 +359,23 @@ function main(config) {
     {
       ...groupBaseOption,
       "name": "故障转移",
-      "type": "fallback",
-      "include-all": true,
-      "filter": "(?i)^(?!.*(群组|自动跳转官网)).*$",
+      "type": fallbackEnabled ? "fallback" : "select",
+      "interval": fallbackEnabled ? 300 : 0,
+      "lazy": false,
+      "proxies": fallbackProxies.length ? fallbackProxies : ["🇸🇬 新加坡节点"],
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/ambulance.svg"
     },
     {
       ...groupBaseOption,
       "name": "负载均衡(散列)",
-      "type": "load-balance",
-      "strategy": "consistent-hashing",
+      "type": "select",
       "include-all": true,
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/merry_go.svg"
     },
     {
       ...groupBaseOption,
       "name": "负载均衡(轮询)",
-      "type": "load-balance",
-      "strategy": "round-robin",
+      "type": "select",
       "include-all": true,
       "icon": "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/balance.svg"
     },
